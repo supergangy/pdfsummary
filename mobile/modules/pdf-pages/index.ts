@@ -66,7 +66,8 @@ export const canOcr = !!N?.ocrAsync;
 export async function pageOcrText(uri: string, index: number): Promise<string | null> {
   if (!N?.ocrAsync) return null;
   try {
-    const cs = JSON.parse(await N.ocrAsync(uri, index, 1600)) as PdfChar[];
+    // 두 쪽을 펼친 넓은 쪽의 작은 글자(파란 작은 글씨 등)도 읽히게 크게 그린다 (1600px은 작은 영어를 놓쳤다)
+    const cs = JSON.parse(await N.ocrAsync(uri, index, 2400)) as PdfChar[];
     return cs.map((c) => c[0]).join("");
   } catch {
     return null;

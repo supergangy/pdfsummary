@@ -24,12 +24,14 @@ test("찾기 저장: 글자 인식한 쪽을 저장했다가 다시 열면 그�
   assert.equal(d.get(5), undefined);
 });
 
-test("찾기 저장: PDF가 바뀌면(크기가 다르면) 버린다, 깨진 파일도 처음부터", async () => {
+test("찾기 저장: PDF가 바뀌면(크기가 다르면)·읽는 방법이 바뀌면 버린다, 깨진 파일도 처음부터", async () => {
   const { fs, files, setSize } = fsWithPdf(1000);
   const c = await openFindCache(fs, "n1");
   c.set(0, "가나다");
   await c.flush();
   setSize(2000);
+  assert.equal((await openFindCache(fs, "n1")).get(0), undefined);
+  files.set("notebooks/n1/findText.json", JSON.stringify({ size: 2000, pages: { 0: "예전 방법" } })); // 버전 없는 예전 파일
   assert.equal((await openFindCache(fs, "n1")).get(0), undefined);
   files.set("notebooks/n1/findText.json", "{깨짐");
   assert.equal((await openFindCache(fs, "n1")).get(0), undefined);

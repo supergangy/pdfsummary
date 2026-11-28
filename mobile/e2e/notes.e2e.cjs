@@ -642,6 +642,35 @@ print(json.dumps([dark(*q) for q in json.loads(sys.argv[2])]))`, out, probe], { 
     // 펜이 이미 골라져 있으면 한 번 더 누를 때 설정 창이 열린다 → 다른 도구(글상자)를 거쳐 펜으로
     await page.getByLabel(/^글상자 \(/).click();
     await page.getByLabel(/한 번 더 누르면 펜 설정/).click();
+    // 가장 작게 줄이면 쪽이 위아래에 꽉 차고, 첫 쪽에 손가락을 대고 조금 밀어도 왼쪽 끝에 붙지 않는다
+    // (예전엔 문서 왼쪽 끝이 화면 왼쪽 끝까지만 움직일 수 있어서, 손만 대면 첫 쪽이 왼쪽에 붙었다)
+    {
+      await page.keyboard.press("Home");
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 10; i++) {
+        await page.getByLabel("축소").click();
+        await page.waitForTimeout(100);
+      }
+      await page.waitForTimeout(600);
+      const cb = await canvas.boundingBox();
+      const cx = cb.x + cb.width / 2, cy = cb.y + cb.height / 2;
+      // 펜으로 화면 가운데에서 오른쪽으로 100px 긋기 → 1쪽 가운데에서 시작하고, 길이가 '위아래에 꽉 찬 배율'과 맞아야 한다
+      // (손가락으로 옮길 때 첫 쪽이 왼쪽에 붙지 않는 것은 단위 시험 pageLayout.test의 '가로 범위'에서)
+      const before = await inkPer();
+      await line(cx, cy, cx + 100, cy);
+      const files = await idb(page);
+      const key = grew(before, await inkPer())[0];
+      const st = key ? JSON.parse(files[key]).at(-1) : null;
+      const k = cb.height / info.h; // 위아래에 꽉 찬 배율
+      const x0 = st ? st.pts[0] : NaN, len = st ? st.pts[st.pts.length - 3] - st.pts[0] : NaN;
+      if (!(Math.abs(x0 - info.w / 2) < 6)) fail(`가장 작게 줄인 첫 쪽이 화면 가운데에 있지 않음 (화면 가운데 = 쪽의 x ${x0.toFixed?.(0)}, 기대 ${(info.w / 2).toFixed(0)})`);
+      if (!(Math.abs(len - 100 / k) < 100 / k * 0.06)) fail(`가장 작게 줄였을 때 쪽이 위아래에 꽉 찬 크기가 아님 (100px = 쪽 ${len.toFixed?.(1)}, 기대 ${(100 / k).toFixed(1)})`);
+      await page.getByLabel("되돌리기").click();
+      await page.waitForTimeout(500);
+      await page.getByLabel("맞춤 (쪽 폭에 맞추기)").click();
+      await page.waitForTimeout(600);
+      console.log(`✓ 가장 작게 줄이기: 쪽이 위아래에 꽉 찬 크기(100px = 쪽 ${len.toFixed(1)})에서 멈추고 첫 쪽이 가운데 (쪽의 x ${x0.toFixed(0)})`);
+    }
     await viewOpt(/^두 쪽씩 보기/);
     // 움직일 때 보이는 '지금 쪽' 표시: 두 쪽 보기에서는 화면 가운데가 두 쪽 사이 틈이라 예전엔 '1 / N'에 멈춰 있었다
     {

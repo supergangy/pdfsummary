@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { docLayout, nearestSpread, pageAt, pagesIn, pageTurnTarget, spotLabel, PAGE_GAP } from "./pageLayout.ts";
+import { clampXY, docLayout, MARGIN, nearestSpread, pageAt, pagesIn, pageTurnTarget, spotLabel, PAGE_GAP, xRange } from "./pageLayout.ts";
 
 const A4 = { w: 595, h: 842 };
 const rect = (r: number[], i: number) => r.slice(i * 4, i * 4 + 4);
@@ -89,4 +89,24 @@ test("지금 쪽 표시: 두 쪽 보기에서 화면 가운데가 두 쪽 사이
   const odd = docLayout(Array.from({ length: 5 }, () => A4), "v", true);
   assert.equal(spotLabel(odd, 2, 0, 5), "5 / 5");
   assert.equal(spotLabel(one, -1, 3, 5), "4 / 5");
+});
+
+test("가로 범위: 쪽이 화면보다 좁게 줄였을 때 첫 쪽·마지막 쪽도 가운데에 둘 수 있다 (손만 대면 왼쪽에 붙던 것)", () => {
+  // A4 세 쪽을 옆으로, 화면 1000×700, 위아래에 꽉 찬 배율
+  const L = docLayout([{ w: 595, h: 842 }, { w: 595, h: 842 }, { w: 595, h: 842 }], "h", false);
+  const W = 1000, H = 700, s = H / 842;
+  const firstCenter = (W - 595 * s) / 2; // 첫 쪽이 가운데일 때 x
+  const [lo, hi] = xRange(s, L.w, W, L.spreads);
+  assert.ok(hi >= firstCenter - 0.01, "첫 쪽을 가운데에 둘 수 있어야 한다");
+  const lastCenter = (W - 595 * s) / 2 - L.spreads[8] * s;
+  assert.ok(lo <= lastCenter + 0.01, "마지막 쪽도 가운데에 둘 수 있어야 한다");
+  // 첫 쪽 가운데에서 손가락으로 조금 밀어도 그 자리 그대로 (예전엔 MARGIN으로 끌려가 왼쪽에 붙었다)
+  assert.equal(clampXY(s, firstCenter - 30, 0, L.w, L.h, W, H, L.spreads)[0], firstCenter - 30);
+  // 범위 밖으로는 못 간다: 첫 쪽을 가운데보다 더 오른쪽으로는 안 된다
+  assert.equal(clampXY(s, firstCenter + 200, 0, L.w, L.h, W, H, L.spreads)[0], hi);
+  // 쪽이 화면보다 넓게 키웠을 때는 예전처럼 끝에 여백만큼
+  const big = 3;
+  assert.equal(xRange(big, L.w, W, L.spreads)[1], MARGIN);
+  // 묶음 정보가 없으면 예전 범위
+  assert.deepEqual(xRange(s, L.w, W), [W - L.w * s - MARGIN, MARGIN]);
 });

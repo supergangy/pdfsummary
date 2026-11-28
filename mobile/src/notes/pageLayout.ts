@@ -8,6 +8,8 @@ export type PageFlow = "h" | "v";
 
 /** 쪽 사이 틈 (쪽 좌표 pt) */
 export const PAGE_GAP = 24;
+/** 화면 가장자리와 문서 사이 여백 (px) */
+export const MARGIN = 12;
 
 export type DocLayout = {
   /** 쪽마다 [x, y, w, h] 를 이어 붙인 것 (i번째 쪽 = rects[i*4 .. i*4+3]) */
@@ -119,4 +121,28 @@ export function pageTurnTarget(start: number, nearest: number, velocityX: number
   if (velocityX < -fast || pushed < -0.2) t = Math.max(nearest, start + 1);
   else if (velocityX > fast || pushed > 0.2) t = Math.min(nearest, start - 1);
   return Math.max(0, Math.min(count - 1, t));
+}
+
+/** 가로로 움직일 수 있는 범위 [lo, hi]. 문서가 화면보다 넓어도 첫·마지막 묶음(쪽)은 화면 가운데까지 올 수 있게.
+ *  (예전엔 문서 끝이 화면 끝까지만 → 쪽이 화면보다 좁게 줄였을 때 첫 쪽이 손만 대면 왼쪽 끝에 붙었다) */
+export function xRange(s: number, dw: number, vw: number, sp?: number[]): [number, number] {
+  "worklet";
+  const w = dw * s;
+  if (w + MARGIN * 2 <= vw) return [(vw - w) / 2, (vw - w) / 2];
+  let lo = vw - w - MARGIN, hi = MARGIN;
+  if (sp && sp.length >= 4) {
+    const n = sp.length - 4;
+    hi = Math.max(hi, (vw - sp[2] * s) / 2 - sp[0] * s);
+    lo = Math.min(lo, (vw - sp[n + 2] * s) / 2 - sp[n] * s);
+  }
+  return [lo, hi];
+}
+
+export function clampXY(s: number, x: number, y: number, dw: number, dh: number, vw: number, vh: number, sp?: number[]): [number, number] {
+  "worklet";
+  const h = dh * s;
+  const [lo, hi] = xRange(s, dw, vw, sp);
+  const cx = Math.min(hi, Math.max(lo, x));
+  const cy = h + MARGIN * 2 <= vh ? Math.min(Math.max(MARGIN, y), vh - h - MARGIN) : Math.min(MARGIN, Math.max(vh - h - MARGIN, y));
+  return [cx, cy];
 }

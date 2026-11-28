@@ -21,7 +21,7 @@ import { useTheme } from "../ui";
 import { penDoubleClick } from "./editor-logic";
 import { straighten } from "./geometry";
 import type { Ink, LineDash, Page, Stroke } from "./model";
-import { docLayout, nearestSpread, pageAt, pagesIn, pageTurnTarget, spotLabel, type DocLayout, type PageFlow } from "./pageLayout";
+import { clampXY, docLayout, MARGIN, nearestSpread, pageAt, pagesIn, pageTurnTarget, spotLabel, xRange, type DocLayout, type PageFlow } from "./pageLayout";
 import { inkPicture, paperPicture, usePaperFont, type Fade, type PathCache } from "./render";
 
 export type ToolName = "pen" | "highlighter" | "eraser" | "lasso" | "text";
@@ -33,7 +33,6 @@ export type ZoomCmd = { kind: "in" | "out" | "fit"; n: number };
 /** 이 쪽이 보이게 화면을 옮기라는 부탁 (n이 바뀔 때마다) */
 export type JumpCmd = { id: string; n: number };
 
-const MARGIN = 12;
 /** 필기(글상자 빼고)가 이만큼 넘는 쪽은 움직이는 동안 쪽 사진으로 그린다. 적은 쪽은 원본도 충분히 빨라서 선명한 채로 둔다 */
 export const HEAVY_STROKES = 80;
 /** 쪽 사진의 가로 픽셀 한도 (웹은 사진을 CPU로 만들어 더 작게) */
@@ -156,7 +155,7 @@ export function PageCanvas(props: Props) {
     const sp = LRef.current.spreads;
     const sx = sp[si * 4] ?? 0, sy = sp[si * 4 + 1] ?? 0, sw = sp[si * 4 + 2] ?? 0;
     const x = sw * s + MARGIN * 2 <= W ? (W - sw * s) / 2 - sx * s : MARGIN - sx * s;
-    const [cx, cy] = clampXY(s, x, MARGIN - sy * s, LRef.current.w, LRef.current.h, W, H);
+    const [cx, cy] = clampXY(s, x, MARGIN - sy * s, LRef.current.w, LRef.current.h, W, H, sp);
     tx.value = cx;
     ty.value = cy;
   }, [tx, ty]);
@@ -230,7 +229,7 @@ export function PageCanvas(props: Props) {
     const s = Math.max(minS.value, Math.min(maxS.value, scale.value * f));
     const cx = vw.value / 2, cy = vh.value / 2;
     const ax = (cx - tx.value) / scale.value, ay = (cy - ty.value) / scale.value;
-    let [x, y] = clampXY(s, cx - ax * s, cy - ay * s, docW.value, docH.value, vw.value, vh.value);
+    let [x, y] = clampXY(s, cx - ax * s, cy - ay * s, docW.value, docH.value, vw.value, vh.value, spreads.value);
     // 좌우 넘기기: 쪽이 화면보다 작아지면 지금 쪽을 가운데에 (문서 전체로 맞추면 첫 쪽에서 줄였을 때 쪽이 왼쪽 끝에 붙었다).
     // 쪽에 맞추기를 켰으면 크게 볼 때도 지금 쪽 안에 가둔다
     if (!flowV.value) {
@@ -396,14 +395,7 @@ export function PageCanvas(props: Props) {
         xLo = W - aw - ax * s - MARGIN;
         xHi = MARGIN - ax * s;
       }
-    } else {
-      const w = docW.value * s;
-      if (w + MARGIN * 2 <= W) xLo = xHi = (W - w) / 2;
-      else {
-        xLo = W - w - MARGIN;
-        xHi = MARGIN;
-      }
-    }
+    } else [xLo, xHi] = xRange(s, docW.value, W, spreads.value); // 첫·마지막 쪽도 가운데까지
     const h = docH.value * s;
     const fits = h + MARGIN * 2 <= H; // 문서가 화면보다 작으면 위아래로만 조금 움직일 수 있다 (clampXY와 같은 범위)
     const yLo = fits ? MARGIN : H - h - MARGIN;
@@ -583,7 +575,7 @@ export function PageCanvas(props: Props) {
           if (axis.value === 1) ny = sy.value;
           else if (axis.value === 2) nx = sx.value;
         }
-        const [x, y] = clampXY(scale.value, nx, ny, docW.value, docH.value, vw.value, vh.value);
+        const [x, y] = clampXY(scale.value, nx, ny, docW.value, docH.value, vw.value, vh.value, spreads.value);
         tx.value = x;
         ty.value = y;
         const m = lastMove.value;
@@ -728,7 +720,7 @@ export function PageCanvas(props: Props) {
     onUpdate: (e) => {
       "worklet";
       const s = Math.max(minS.value, Math.min(maxS.value, s0.value * e.scale));
-      const [x, y] = clampXY(s, e.focalX - ax.value * s, e.focalY - ay.value * s, docW.value, docH.value, vw.value, vh.value);
+      const [x, y] = clampXY(s, e.focalX - ax.value * s, e.focalY - ay.value * s, docW.value, docH.value, vw.value, vh.value, spreads.value);
       scale.value = s;
       tx.value = x;
       ty.value = y;
@@ -1226,10 +1218,3 @@ function EraserRing({ eraser }: { eraser: { value: { x: number; y: number; r: nu
 }
 
 /** 문서(쪽들)가 화면보다 작으면 가운데, 크면 가장자리(여백 포함)를 넘어 끌리지 않게. */
-function clampXY(s: number, x: number, y: number, dw: number, dh: number, vw: number, vh: number): [number, number] {
-  "worklet";
-  const w = dw * s, h = dh * s;
-  const cx = w + MARGIN * 2 <= vw ? (vw - w) / 2 : Math.min(MARGIN, Math.max(vw - w - MARGIN, x));
-  const cy = h + MARGIN * 2 <= vh ? Math.min(Math.max(MARGIN, y), vh - h - MARGIN) : Math.min(MARGIN, Math.max(vh - h - MARGIN, y));
-  return [cx, cy];
-}

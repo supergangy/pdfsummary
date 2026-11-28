@@ -109,3 +109,9 @@ export async function pageText(uri: string, index: number): Promise<PdfChar[] | 
   }
   return out;
 }
+
+/** 웹은 글자 인식(OCR)을 하지 않는다 (PDF 글자 층만) */
+export const canOcr = false;
+export async function pageOcrText(_uri: string, _index: number): Promise<string | null> {
+  return null;
+}

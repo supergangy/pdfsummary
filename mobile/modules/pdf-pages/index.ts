@@ -58,6 +58,21 @@ export async function pagePlainText(uri: string, index: number): Promise<string 
   }
 }
 
+/** 글자 인식(OCR)으로 쪽을 읽을 수 있는지 (안드로이드 앱) */
+export const canOcr = !!N?.ocrAsync;
+
+/** 글자 층이 없는 쪽(그림으로 된 PDF·스캔본)을 글자 인식으로 읽은 글 — 찾기(Ctrl+F)용. 못 읽으면 null.
+ *  쪽마다 1초쯤 걸리므로 부르는 쪽에서 결과를 저장해 둔다 (findCache.ts) */
+export async function pageOcrText(uri: string, index: number): Promise<string | null> {
+  if (!N?.ocrAsync) return null;
+  try {
+    const cs = JSON.parse(await N.ocrAsync(uri, index, 1600)) as PdfChar[];
+    return cs.map((c) => c[0]).join("");
+  } catch {
+    return null;
+  }
+}
+
 export function pageText(uri: string, index: number): Promise<PdfChar[] | null> {
   if (!N) return Promise.resolve(null);
   const key = `${uri}#${index}`;

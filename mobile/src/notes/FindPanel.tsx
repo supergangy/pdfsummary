@@ -2,9 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { pagePlainText } from "../../modules/pdf-pages";
+import { canOcr, pageOcrText, pagePlainText } from "../../modules/pdf-pages";
 import { Button, floating, radius, styles as ui, type, useTheme } from "../ui";
+import { openFindCache, type FindCache } from "./findCache";
 import { countInText, findInText, type Hit } from "./findText";
+import { deviceFs } from "./fs";
 import type { Ink, Notebook } from "./model";
 
 type Row = { page: number; count: number; hit: Hit };
@@ -20,40 +22,62 @@ export function FindPanel({ open, nb, ink, pdfUri, onGo, onClose }: {
   const t = useTheme();
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
-  const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
+  const [busy, setBusy] = useState<{ done: number; total: number; ocr: boolean } | null>(null);
   const run = useRef(0);
   const texts = useRef(new Map<string, string>()); // 쪽 id → 글 (한 번 읽은 쪽은 다시 안 읽는다)
+  const cache = useRef<Promise<FindCache> | null>(null); // 글자 인식한 쪽 글 (이 기기에 저장)
 
   // 노트가 바뀌면 읽어 둔 글을 버린다
   useEffect(() => {
     texts.current.clear();
+    cache.current = null;
   }, [nb.id, pdfUri]);
+
+  /** 쪽의 PDF 글. 글자 층이 없으면(그림으로 된 PDF) 글자 인식으로 읽고 저장해 둔다. 새로 읽었으면 ocr=true */
+  const pdfText = async (pdf: number | undefined): Promise<{ text: string; ocr: boolean }> => {
+    if (pdf === undefined || !pdfUri) return { text: "", ocr: false };
+    const layer = (await pagePlainText(pdfUri, pdf)) ?? "";
+    if (layer.trim() || !canOcr) return { text: layer, ocr: false };
+    const c = await (cache.current ??= openFindCache(deviceFs, nb.id));
+    const saved = c.get(pdf);
+    if (saved !== undefined) return { text: saved, ocr: false };
+    const read = await pageOcrText(pdfUri, pdf);
+    if (read === null) return { text: "", ocr: true }; // 못 읽었으면 저장하지 않고 다음에 다시
+    c.set(pdf, read);
+    return { text: read, ocr: true };
+  };
 
   const search = async (query: string) => {
     const my = ++run.current;
     setRows([]);
     if (!query.trim()) return setBusy(null);
     const found: Row[] = [];
-    for (let i = 0; i < nb.pages.length; i++) {
-      if (run.current !== my) return;
-      const p = nb.pages[i];
-      let text = texts.current.get(p.id);
-      if (text === undefined) {
-        const pdf = p.pdf !== undefined && pdfUri ? (await pagePlainText(pdfUri, p.pdf)) ?? "" : "";
-        // PDF 글이 바뀌지 않으니 그것만 기억하고, 글상자는 매번 지금 것으로
-        text = pdf;
-        texts.current.set(p.id, pdf);
+    let fresh = 0; // 이번에 새로 글자 인식한 쪽 수 (가끔 저장)
+    try {
+      for (let i = 0; i < nb.pages.length; i++) {
+        if (run.current !== my) return;
+        const p = nb.pages[i];
+        let text = texts.current.get(p.id);
+        let ocr = false;
+        if (text === undefined) {
+          // PDF 글이 바뀌지 않으니 그것만 기억하고, 글상자는 매번 지금 것으로
+          ({ text, ocr } = await pdfText(p.pdf));
+          texts.current.set(p.id, text);
+          if (ocr && ++fresh % 10 === 0) void cache.current?.then((c) => c.flush());
+        }
+        const boxes = (ink[p.id] ?? []).filter((s) => s.tool === "text" && s.text).map((s) => s.text).join("\n");
+        const all = boxes ? `${text}\n${boxes}` : text;
+        const n = countInText(all, query);
+        if (n) {
+          found.push({ page: i, count: n, hit: findInText(all, query, 1)[0] });
+          if (run.current === my) setRows([...found]);
+        }
+        if (run.current === my && (ocr || i % 8 === 0 || i === nb.pages.length - 1)) setBusy({ done: i + 1, total: nb.pages.length, ocr: ocr || fresh > 0 });
       }
-      const boxes = (ink[p.id] ?? []).filter((s) => s.tool === "text" && s.text).map((s) => s.text).join("\n");
-      const all = boxes ? `${text}\n${boxes}` : text;
-      const n = countInText(all, query);
-      if (n) {
-        found.push({ page: i, count: n, hit: findInText(all, query, 1)[0] });
-        if (run.current === my) setRows([...found]);
-      }
-      if (i % 8 === 0 || i === nb.pages.length - 1) setBusy({ done: i + 1, total: nb.pages.length });
+      if (run.current === my) setBusy(null);
+    } finally {
+      if (fresh) void cache.current?.then((c) => c.flush()); // 멈추거나 끝나면 읽은 데까지 저장
     }
-    if (run.current === my) setBusy(null);
   };
 
   // 입력이 멈추면 찾는다
@@ -89,7 +113,7 @@ export function FindPanel({ open, nb, ink, pdfUri, onGo, onClose }: {
           <View style={sx.status}>
             {busy && <ActivityIndicator size="small" color={t.muted} />}
             <Text style={[type.caption, { color: t.sub }]}>
-              {!q.trim() ? "찾을 말을 넣으세요. 띄어쓰기는 가리지 않아요." : busy ? `쪽을 살펴보는 중… ${busy.done}/${busy.total}쪽 · 지금까지 ${rows.length}쪽에서 ${total}곳` : rows.length ? `${rows.length}쪽에서 ${total}곳` : "찾지 못했어요. (그림만 있는 쪽은 글자를 읽을 수 없어 찾지 못해요)"}
+              {!q.trim() ? "찾을 말을 넣으세요. 띄어쓰기는 가리지 않아요." : busy ? `${busy.ocr ? "그림으로 된 쪽을 글자 인식으로 읽는 중 (처음 한 번만 오래 걸려요)" : "쪽을 살펴보는 중"}… ${busy.done}/${busy.total}쪽 · 지금까지 ${rows.length}쪽에서 ${total}곳` : rows.length ? `${rows.length}쪽에서 ${total}곳` : canOcr ? "찾지 못했어요. (그림으로 된 쪽은 글자 인식으로 읽어서, 흐린 글자는 틀리게 읽었을 수 있어요)" : "찾지 못했어요. (그림만 있는 쪽은 글자를 읽을 수 없어 찾지 못해요)"}
             </Text>
           </View>
           <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
